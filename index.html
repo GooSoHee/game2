@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>イベントゲーム - 落ちるリングをキャッチ</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #111;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #fff;
+      overflow: hidden;
+      touch-action: none;
+    }
+    #game-container {
+      position: relative;
+      width: 100vw;
+      max-width: 480px;
+      aspect-ratio: 9 / 16;
+      background: #1b1b1b;
+      border-radius: 12px;
+      border: 2px solid #444;
+      overflow: hidden;
+      touch-action: none;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background: radial-gradient(circle at top, #333, #000);
+      touch-action: none;
+    }
+    #ui {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 14px;
+      text-shadow: 0 0 4px #000;
+      pointer-events: none;
+    }
+    #ui .left, #ui .right {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+    #gem-display {
+      font-size: 16px;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      opacity: 0.95;
+    }
+
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(0,0,0,0.65);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 16px;
+    }
+    #overlay h1 {
+      margin: 0 0 8px;
+      font-size: 22px;
+    }
+    #overlay p {
+      margin: 0 0 16px;
+      font-size: 14px;
+      line-height: 1.4;
+    }
+    button {
+      padding: 10px 22px;
+      border-radius: 999px;
+      border: none;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      background: linear-gradient(135deg, #4ea1ff, #2ecc71);
+      color: #fff;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+    }
+  </style>
+</head>
+<body>
+  <div id="game-container">
+    <canvas id="game"></canvas>
+
+    <div id="ui">
+      <div class="left">
+        <div>💍 集めたリング: <span id="score">0</span>個</div>
+        <div id="gem-display"></div>
+      </div>
+      <div class="right">
+        <div>⏱ 残り時間 <span id="time">30</span>秒</div>
+      </div>
+    </div>
+
+    <div id="overlay">
+      <h1>指にリングをはめてみましょう！</h1>
+      <p>
+        画面をタップして指を動かしてください。<br>
+        落ちてくるリングを指でキャッチしてはめましょう！<br>
+        30秒間でできるだけたくさんのリングを集めましょう！💍
+      </p>
+      <button id="start-btn" type="button">ゲームスタート</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const container = document.getElementById("game-container");
+    const overlay = document.getElementById("overlay");
+    const startBtn = document.getElementById("start-btn");
+    const scoreEl = document.getElementById("score");
+    const timeEl = document.getElementById("time");
+    const gemDisplayEl = document.getElementById("gem-display");
+
+    // ユーザー提供の手描きSVGデータ
+    const fingerSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" shape-rendering="crispEdges">
+      <g fill="#f4c4a0">
+        <rect x="7"  y="2" width="2" height="5"/>
+        <rect x="10" y="1" width="2" height="6"/>
+        <rect x="13" y="1" width="2" height="6"/>
+        <rect x="16" y="2" width="2" height="5"/>
+        <rect x="6" y="7" width="12" height="8"/>
+        <rect x="4" y="8" width="2" height="5"/>
+        <rect x="8" y="15" width="8" height="5"/>
+      </g>
+    </svg>`;
+    const fingerImg = new Image();
+    fingerImg.src = "data:image/svg+xml;utf8," + encodeURIComponent(fingerSVG);
+
+    // デバッグ用トースト表示
+    const debugToast = document.createElement("div");
+    debugToast.id = "debug-toast";
+    document.body.appendChild(debugToast);
+    // 스타일 직접 지정 (Object.assign 사용 X)
+    debugToast.style.position = "fixed";
+    debugToast.style.left = "50%";
+    debugToast.style.transform = "translateX(-50%)";
+    debugToast.style.bottom = "18px";
+    debugToast.style.background = "rgba(0,0,0,0.8)";
+    debugToast.style.color = "#fff";
+    debugToast.style.padding = "8px 12px";
+    debugToast.style.borderRadius = "999px";
+    debugToast.style.zIndex = "9999";
+    debugToast.style.opacity = "0";
+    debugToast.style.transition = "opacity 160ms";
+    debugToast.style.pointerEvents = "none";
+    debugToast.style.maxWidth = "92vw";
+    debugToast.style.whiteSpace = "nowrap";
+    debugToast.style.overflow = "hidden";
+    debugToast.style.textOverflow = "ellipsis";
+    debugToast.style.fontSize = "12px";
+
+    function showDebug(msg){
+      debugToast.textContent = msg;
+      debugToast.style.opacity = "1";
+      clearTimeout(window._debugHide);
+      window._debugHide = setTimeout(()=>debugToast.style.opacity="0", 1400);
+      console.log("[DBG]", msg);
+    }
+
+    window.addEventListener("error", (e)=>{ 
+      try{ 
+        showDebug("エラー: " + (e.message||e)); 
+        console.error(e); 
+      }catch(_){} 
+    });
+    window.addEventListener("unhandledrejection", (e)=>{ 
+      try{ 
+        showDebug("拒否: " + (e.reason && e.reason.message ? e.reason.message : e.reason)); 
+        console.error(e); 
+      }catch(_){} 
+    });
+
+    let W = 0, H = 0;
+
+    const player = {
+      x: 0,
+      y: 0,
+      w: 50,
+      h: 20,
+      targetX: 0,
+      speed: 0.2
+    };
+
+    let blocks = [];
+    let lastSpawn = 0;
+    let spawnInterval = 600;
+    let caughtGems = [];
+
+    let running = false;
+    let score = 0;
+    let timeLeft = 30;
+    let lastTimeStamp = 0;
+
+    function resizeCanvas() {
+      canvas.width = container.clientWidth;
+      canvas.height = container.clientHeight;
+      W = canvas.width;
+      H = canvas.height;
+
+      // リサイズ時もプレイヤー位置を画面下部基準でキープ
+      player.y = H - 70;
+      player.x = Math.min(Math.max(player.x || W/2, player.w/2), W - player.w/2);
+      player.targetX = Math.min(Math.max(player.targetX || W/2, player.w/2), W - player.w/2);
+    }
+
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+
+    function resetGame() {
+      resizeCanvas();
+      player.x = W / 2;
+      player.y = H - 70;
+      player.targetX = W / 2;
+
+      blocks = [];
+      caughtGems = [];
+
+      score = 0;
+      timeLeft = 30;
+      lastSpawn = 0;
+
+      scoreEl.textContent = score;
+      timeEl.textContent = timeLeft;
+      updateGemDisplay();
+    }
+
+    function spawnBlock() {
+      const w = 40, h = 40;
+      const x = Math.random() * (W - w);
+      const y = -h;
+      const speed = 2 + Math.random() * 3;
+      const gemColors = ["#FF4E4E", "#FFFF00", "#4EA1FF", "#2ecc71"];
+      const gemColor = gemColors[Math.floor(Math.random() * gemColors.length)];
+      blocks.push({ x, y, w, h, speed, gemColor });
+    }
+
+    function getGemEmoji(color) {
+      switch(color) {
+        case "#FF4E4E": return "🔴";
+        case "#FFFF00": return "🟡";
+        case "#4EA1FF": return "🔵";
+        case "#2ecc71": return "🟢";
+        default: return "💎";
+      }
+    }
+
+    function updateGemDisplay() {
+      if (!gemDisplayEl) return;
+      gemDisplayEl.textContent = caughtGems.length
+        ? "はめたリング: " + caughtGems.map(getGemEmoji).join(" ")
+        : "はめたリング: （なし）";
+    }
+
+    function update(delta) {
+      if (!running) return;
+
+      timeLeft -= delta / 1000;
+      if (timeLeft <= 0) {
+        timeLeft = 0;
+        endGame();   // ← 여기 endGame(true) → endGame() 로 변경
+      }
+      timeEl.textContent = Math.ceil(timeLeft);
+
+      player.x += (player.targetX - player.x) * player.speed;
+      const halfW = player.w / 2;
+      if (player.x < halfW) player.x = halfW;
+      if (player.x > W - halfW) player.x = W - halfW;
+
+      lastSpawn += delta;
+      if (lastSpawn > spawnInterval) {
+        spawnBlock();
+        lastSpawn = 0;
+      }
+
+      for (let i = blocks.length - 1; i >= 0; i--) {
+        const b = blocks[i];
+        b.y += b.speed;
+
+        const hit =
+          b.x < player.x + player.w / 2 &&
+          b.x + b.w > player.x - player.w / 2 &&
+          b.y < player.y + player.h &&
+          b.y + b.h > player.y;
+
+        if (hit) {
+          const gemColor = b.gemColor;
+          blocks.splice(i, 1);
+          caughtGems.push(gemColor);
+          updateGemDisplay();
+
+          // 5個はめるとスコア+1、リセット
+          if (caughtGems.length === 5) {
+            score++;
+            scoreEl.textContent = score;
+            caughtGems = [];
+            updateGemDisplay();
+          }
+          continue;
+        }
+
+        if (b.y > H) blocks.splice(i, 1);
+      }
+    }
+
+    function drawPlayer() {
+      ctx.save();
+      ctx.translate(player.x, player.y);
+
+      const imgW = Math.min(100, player.w * 3);
+      const imgH = imgW;
+      const imgLeft = -imgW / 2;
+      const imgTop = -imgH - 8;
+
+      if (fingerImg && fingerImg.complete) {
+        try { ctx.drawImage(fingerImg, imgLeft, imgTop, imgW, imgH); } catch (e) { console.warn("drawImage failed", e); }
+
+        const svgFingers = [
+          { x: 4,  y: 8 },
+          { x: 7,  y: 2 },
+          { x: 10, y: 1 },
+          { x: 13, y: 1 },
+          { x: 16, y: 2 }
+        ];
+        const svgSize = 24;
+        const s = imgW / svgSize;
+
+        caughtGems.forEach((gemColor, index) => {
+          if (index < svgFingers.length) {
+            const f = svgFingers[index];
+            const ringX = imgLeft + (f.x + 1) * s;
+            const ringY = imgTop + (f.y + 3) * s;
+
+            ctx.strokeStyle = "#FFD700";
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(ringX, ringY, 5, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.fillStyle = gemColor;
+            ctx.beginPath();
+            ctx.arc(ringX, ringY, 3, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        });
+
+        ctx.restore();
+        return;
+      }
+
+      // フォールバック用の手の描画
+      const palmColor = "#f4c4a0";
+      const palmDark = "#d4956b";
+
+      const fingers = [
+        { x: -16, topY: -6,  bottomY: 8, width: 4 },
+        { x: -10, topY: -8,  bottomY: 8, width: 4 },
+        { x: -2,  topY: -10, bottomY: 8, width: 4 },
+        { x: 6,   topY: -8,  bottomY: 8, width: 4 },
+        { x: 12,  topY: -6,  bottomY: 8, width: 4 }
+      ];
+
+      ctx.fillStyle = palmColor;
+      ctx.fillRect(-player.w / 2, 8, player.w, 12);
+
+      ctx.strokeStyle = palmDark;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-player.w / 2, 8, player.w, 12);
+
+      fingers.forEach((finger) => {
+        ctx.fillStyle = palmColor;
+        ctx.fillRect(finger.x - finger.width / 2, finger.topY, finger.width, finger.bottomY - finger.topY);
+
+        ctx.strokeStyle = palmDark;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(finger.x - finger.width / 2, finger.topY, finger.width, finger.bottomY - finger.topY);
+
+        ctx.fillStyle = "#f0a080";
+        ctx.fillRect(finger.x - finger.width / 2 + 0.5, finger.topY - 2, finger.width - 1, 2);
+      });
+
+      caughtGems.forEach((gemColor, index) => {
+        if (index < fingers.length) {
+          const finger = fingers[index];
+          const ringX = finger.x;
+          const ringY = finger.topY + 2;
+
+          ctx.strokeStyle = "#FFD700";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(ringX, ringY, 5, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = gemColor;
+          ctx.beginPath();
+          ctx.arc(ringX, ringY, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+
+      ctx.restore();
+    }
+
+    function drawBlocks() {
+      blocks.forEach(b => {
+        ctx.save();
+
+        const centerX = b.x + b.w / 2;
+        const centerY = b.y + b.h / 2;
+
+        ctx.fillStyle = "#FFD700";
+        ctx.fillRect(b.x + 2, centerY - 4, b.w - 4, 8);
+
+        ctx.fillStyle = b.gemColor;
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.3)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, 6, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
+        ctx.beginPath();
+        ctx.arc(centerX - 2, centerY - 2, 2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      });
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+      drawBlocks();
+      drawPlayer();
+    }
+
+    function loop(timestamp) {
+      if (!lastTimeStamp) lastTimeStamp = timestamp;
+      const delta = timestamp - lastTimeStamp;
+      lastTimeStamp = timestamp;
+
+      update(delta);
+      draw();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+
+    function handlePointer(evt) {
+      if (evt.cancelable) evt.preventDefault();
+
+      const rect = canvas.getBoundingClientRect();
+      const clientX = evt.touches ? evt.touches[0].clientX : evt.clientX;
+      const x = clientX - rect.left;
+      player.targetX = x;
+    }
+
+    canvas.addEventListener("touchstart", handlePointer);
+    canvas.addEventListener("touchmove", handlePointer);
+    canvas.addEventListener("mousedown", handlePointer);
+    canvas.addEventListener("mousemove", (e) => { if (e.buttons === 1) handlePointer(e); });
+
+    function startGame() {
+      showDebug("startGame() が呼ばれました");
+      resetGame();
+      running = true;
+      overlay.style.display = "none";
+      lastTimeStamp = 0;
+    }
+
+    function endGame() {
+      running = false;
+      overlay.style.display = "flex";
+
+      overlay.innerHTML = `
+        <h1>ゲーム終了！</h1>
+        <p>
+          集めたリング: <strong>${score}個</strong><br>
+          残り時間: <strong>${Math.ceil(timeLeft)}秒</strong>
+        </p>
+        <button id="retry-btn" type="button">もう一度プレイ</button>
+      `;
+
+      document.getElementById("retry-btn").onclick = () => {
+        overlay.innerHTML = `
+          <h1>指にリングをはめてみましょう！</h1>
+          <p>
+            画面をタップして指を動かしてください。<br>
+            落ちてくるリングを指でキャッチしてはめましょう！<br>
+            30秒間でできるだけたくさんのリングを集めましょう！💍
+          </p>
+          <button id="start-btn" type="button">ゲームスタート</button>
+        `;
+        document.getElementById("start-btn").onclick = startGame;
+      };
+    }
+
+    // ボタンイベント
+    startBtn.addEventListener("click", (e)=>{ 
+      e.preventDefault(); 
+      showDebug("スタートボタン（click）"); 
+      startGame(); 
+    });
+    startBtn.addEventListener("touchstart", (e)=>{ 
+      e.preventDefault(); 
+      showDebug("スタートボタン（touchstart）"); 
+      startGame(); 
+    });
+    startBtn.addEventListener("pointerup", ()=>{ 
+      showDebug("スタートボタン（pointerup）"); 
+      startGame(); 
+    });
+
+    startBtn.onclick = startGame;
+  </script>
+</body>
+</html>
